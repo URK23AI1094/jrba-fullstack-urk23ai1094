@@ -99,6 +99,44 @@ def get_court(court_id):
     if row is None:
         return jsonify({"error": "Court not found"}), 404
     return jsonify(dict(row))
+@app.route("/api/courts/<int:court_id>/slots")
+def court_slots(court_id):
+    conn = get_db()
+
+    # 1. Does the court exist and is it active?
+    court = conn.execute(
+        "SELECT id FROM courts WHERE id = ? AND is_active = 1", (court_id,)
+    ).fetchone()
+    if court is None:
+        conn.close()
+        return jsonify({"error": "Court not found"}), 404
+
+    # 2. Validate the date
+    play_date = request.args.get("date")
+    try:
+        datetime.strptime(play_date or "", "%Y-%m-%d")
+    except ValueError:
+        conn.close()
+        return jsonify({"error": "Validation failed",
+                        "details": {"date": "date is required as a real date YYYY-MM-DD"}}), 400
+
+    # 3. Get the booked bookings for this court and date
+    rows = conn.execute(
+        "SELECT start_hour, hours FROM bookings "
+        "WHERE court_id = ? AND play_date = ? AND status = 'booked'",
+        (court_id, play_date),
+    ).fetchall()
+    conn.close()
+
+    # 4. Collect every taken hour
+    taken = set()
+    for r in rows:
+        for h in range(r["start_hour"], r["start_hour"] + r["hours"]):
+            taken.add(h)
+
+    # 5. Build the 16 slots
+    slots = [{"hour": h, "available": h not in taken} for h in range(6, 22)]
+    return jsonify({"court_id": court_id, "date": play_date, "slots": slots})
 
 
 if __name__ == "__main__":
